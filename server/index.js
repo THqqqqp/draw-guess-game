@@ -29,6 +29,38 @@ app.use(express.json())
 const gameManager = new GameManager()
 const wordBankManager = new WordBankManager()
 
+// 服务器侧的房间计时器与下一轮触发器
+const roomTimers = new Map() // roomId -> setInterval handle
+const nextRoundTimeouts = new Map() // roomId -> setTimeout handle
+
+function clearServerTimer(roomId) {
+  const h = roomTimers.get(roomId)
+  if (h) {
+    clearInterval(h)
+    roomTimers.delete(roomId)
+  }
+  // 同步清空到 GameManager（若其内部也存引用）
+  gameManager.setRoomTimer(roomId, null)
+}
+
+function clearNextRoundTimeout(roomId) {
+  const t = nextRoundTimeouts.get(roomId)
+  if (t) {
+    clearTimeout(t)
+    nextRoundTimeouts.delete(roomId)
+  }
+}
+
+function scheduleNextRound(roomId, delayMs = 3000) {
+  // 防重复调度
+  if (nextRoundTimeouts.has(roomId)) return
+  const t = setTimeout(() => {
+    nextRoundTimeouts.delete(roomId)
+    startNextRound(roomId)
+  }, delayMs)
+  nextRoundTimeouts.set(roomId, t)
+}
+
 // 基础路由
 app.get("/", (req, res) => {
   res.json({
@@ -131,12 +163,8 @@ io.on("connection", (socket) => {
     const { roomId } = data
     console.log(`清除画布: 房间 ${roomId}`)
 
-    // 验证玩家是否是当前绘画者
     if (gameManager.isCurrentDrawer(roomId, socket.id)) {
-      // 广播给房间内所有玩家
       io.to(roomId).emit("canvas-cleared")
-
-      // 清除游戏状态中的笔画
       gameManager.clearStrokes(roomId)
     }
   })
@@ -146,12 +174,8 @@ io.on("connection", (socket) => {
     const { roomId } = data
     console.log(`撤回最后一笔: 房间 ${roomId}`)
 
-    // 验证玩家是否是当前绘画者
     if (gameManager.isCurrentDrawer(roomId, socket.id)) {
-      // 广播给房间内其他玩家
       socket.to(roomId).emit("stroke-undone")
-
-      // 从游戏状态中移除最后一笔
       gameManager.removeLastStroke(roomId)
     }
   })
@@ -164,7 +188,7 @@ io.on("connection", (socket) => {
     try {
       const result = await gameManager.processGuess(roomId, playerId, guess)
 
-      // 广播猜测结果给房间内所有玩家
+      // 广播猜测结果
       io.to(roomId).emit("guess-received", {
         playerId: result.playerId,
         playerName: result.playerName,
@@ -172,17 +196,17 @@ io.on("connection", (socket) => {
         isCorrect: result.isCorrect,
       })
 
-      // 如果猜对了，更新游戏状态
       if (result.isCorrect) {
+        // 第一时间更新状态
         const gameState = gameManager.getGameState(roomId)
         io.to(roomId).emit("game-state-updated", { gameState })
 
-        // 检查是否需要开始下一轮
-        if (result.roundEnded) {
-          setTimeout(() => {
-            startNextRound(roomId)
-          }, 3000) // 3秒后开始下一轮
-        }
+        // 清除当前轮计时器，防止重入
+        clearServerTimer(roomId)
+        clearNextRoundTimeout(roomId)
+
+        // 3秒后进入下一轮（带防抖）
+        scheduleNextRound(roomId, 3000)
       }
     } catch (error) {
       console.error("处理猜测错误:", error)
@@ -199,10 +223,9 @@ io.on("connection", (socket) => {
       const result = await gameManager.startGame(roomId, wordBankManager, config)
 
       if (result.success) {
-        // 广播游戏开始
         io.to(roomId).emit("game-started", { gameState: result.gameState })
-
-        // 开始倒计时
+        // 先清旧计时器再开新计时
+        clearServerTimer(roomId)
         startRoundTimer(roomId)
       } else {
         socket.emit("error", { message: result.error })
@@ -219,6 +242,10 @@ io.on("connection", (socket) => {
     console.log(`重新开始游戏: 房间 ${roomId}`)
 
     try {
+      // 清理所有与轮次相关的计时器
+      clearServerTimer(roomId)
+      clearNextRoundTimeout(roomId)
+
       const result = gameManager.restartGame(roomId)
       if (result.success) {
         io.to(roomId).emit("game-restarted", { gameState: result.gameState })
@@ -243,6 +270,12 @@ function handlePlayerLeave(socket, roomId) {
     if (result.success) {
       socket.leave(roomId)
 
+      // 如果房间没人了，清理计时器/定时器
+      if (!result.players || result.players.length === 0) {
+        clearServerTimer(roomId)
+        clearNextRoundTimeout(roomId)
+      }
+
       // 通知房间内其他玩家
       socket.to(roomId).emit("player-left", {
         playerId: socket.id,
@@ -262,13 +295,19 @@ function handlePlayerDisconnect(socket) {
   }
 }
 
-// 开始下一轮
+// 开始下一轮（统一在这里清旧计时器 -> 开新计时器）
 async function startNextRound(roomId) {
   try {
+    // 避免多重启动：先清除可能残留的超时器与计时器
+    clearNextRoundTimeout(roomId)
+    clearServerTimer(roomId)
+
     const result = await gameManager.startNextRound(roomId, wordBankManager)
 
     if (result.success) {
+      // 广播最新状态
       io.to(roomId).emit("game-state-updated", { gameState: result.gameState })
+      // 开启新一轮倒计时
       startRoundTimer(roomId)
     } else {
       // 游戏结束
@@ -279,23 +318,30 @@ async function startNextRound(roomId) {
   }
 }
 
-// 回合计时器
+// 回合计时器（使用房间配置 roundTime）
 function startRoundTimer(roomId) {
-  const gameState = gameManager.getGameState(roomId)
-  if (!gameState) return
+  const initialState = gameManager.getGameState(roomId)
+  if (!initialState) return
 
-  let timeLeft = 60 // 60秒每轮
+  // 安全起见再次清一遍旧计时器
+  clearServerTimer(roomId)
 
-  const timer = setInterval(() => {
-    timeLeft--
+  const roundTime = Number(initialState.roundTime) || 60
+  let timeLeft = roundTime
+
+  const handle = setInterval(() => {
+    timeLeft = Math.max(0, timeLeft - 1)
 
     // 更新游戏状态中的时间
     gameManager.updateTimeLeft(roomId, timeLeft)
 
-    // 广播时间更新
-    io.to(roomId).emit("game-state-updated", {
-      gameState: { timeLeft },
-    })
+    // 广播时间更新（带上完整状态，避免前端状态不一致）
+    const current = gameManager.getGameState(roomId)
+    if (!current) {
+      clearServerTimer(roomId)
+      return
+    }
+    io.to(roomId).emit("game-state-updated", { gameState: current })
 
     if (timeLeft === 30) {
       io.to(roomId).emit("time-warning", { message: "还剩30秒！", timeLeft })
@@ -304,23 +350,22 @@ function startRoundTimer(roomId) {
     }
 
     if (timeLeft <= 0) {
-      clearInterval(timer)
-
       // 时间到，结束当前轮
+      clearServerTimer(roomId)
+
       io.to(roomId).emit("round-ended", {
-        correctWord: gameState.currentWord,
+        correctWord: current.currentWord,
         scores: gameManager.getScores(roomId),
       })
 
-      // 3秒后开始下一轮
-      setTimeout(() => {
-        startNextRound(roomId)
-      }, 3000)
+      // 3秒后开始下一轮（防重复）
+      scheduleNextRound(roomId, 3000)
     }
   }, 1000)
 
-  // 保存计时器引用以便清理
-  gameManager.setRoomTimer(roomId, timer)
+  // 保存计时器引用以便清理（双写到本地与 gameManager）
+  roomTimers.set(roomId, handle)
+  gameManager.setRoomTimer(roomId, handle)
 }
 
 const PORT = process.env.PORT || 3001

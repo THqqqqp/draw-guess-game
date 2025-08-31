@@ -24,7 +24,11 @@
       />
 
       <!-- 绘画工具栏 -->
-      <div class="drawing-tools" :class="toolsClass">
+      <div
+        class="drawing-tools"
+        :class="toolsClass"
+        v-show="props.isDrawer && !props.disabled"
+      >
         <div class="flex items-center gap-2 bg-white rounded-lg shadow-md p-2">
           <!-- 颜色选择 -->
           <div class="flex gap-1">
@@ -413,6 +417,14 @@ onUnmounted(() => {
   bottom: 10px;
   left: 50%;
   transform: translateX(-50%);
+  width: 95%;
+  overflow-x: auto;
+}
+
+.tools-mobile .flex {
+  flex-wrap: nowrap;
+  min-width: max-content;
+  padding: 4px;
 }
 
 .mobile-layout {

@@ -171,7 +171,7 @@ export class GameManager {
         playerName: player.name,
         guess,
         isCorrect: true,
-        roundEnded,
+        roundEnded: true,
       }
     }
 
@@ -394,6 +394,7 @@ class GameRoom {
 
   checkRoundEnd() {
     // 检查是否所有非绘画者都猜对了
+    return true;
     const nonDrawers = Array.from(this.players.keys()).filter((id) => id !== this.currentDrawer)
     return nonDrawers.every((id) => this.guessedPlayers.has(id))
   }
