@@ -96,9 +96,9 @@
           <div class="flex gap-2">
             <button
               @click="viewWordBank(wordBank.id)"
-              class="flex-1 px-3 py-2 bg-gray-100 text-gray-700 rounded hover:bg-gray-200 transition-colors text-sm"
+              class="px-3 py-2 bg-gray-100 text-gray-700 rounded hover:bg-gray-200 transition-colors text-sm"
             >
-              查看详情
+              查看
             </button>
             <button
               v-if="!wordBank.isDefault"
@@ -106,6 +106,25 @@
               class="px-3 py-2 bg-blue-100 text-blue-700 rounded hover:bg-blue-200 transition-colors text-sm"
             >
               编辑
+            </button>
+            <button
+              v-if="!wordBank.isDefault"
+              @click="confirmDelete(wordBank.id)"
+              class="px-3 py-2 bg-red-100 text-red-700 rounded hover:bg-red-200 transition-colors text-sm"
+            >
+              删除
+            </button>
+            <button
+              @click="toggleWordBankSelection(wordBank.id)"
+              class="px-3 py-2"
+              :class="[
+                selectedWordBankId === wordBank.id
+                  ? 'bg-green-500 text-white'
+                  : 'bg-gray-100 text-gray-700',
+                'rounded hover:opacity-90 transition-colors text-sm',
+              ]"
+            >
+              {{ selectedWordBankId === wordBank.id ? "已选择" : "选择" }}
             </button>
           </div>
         </div>
@@ -164,24 +183,31 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from "vue";
+import { ref, onMounted, computed } from "vue";
 import {
   apiService,
   type WordBank,
   type WordBankDetail,
 } from "../services/api";
+import { useGameConfigStore } from "../stores/gameConfig";
 import CreateWordBankModal from "../components/CreateWordBankModal.vue";
 import ViewWordBankModal from "../components/ViewWordBankModal.vue";
 import EditWordBankModal from "../components/EditWordBankModal.vue";
 
+const gameConfigStore = useGameConfigStore();
+
 const wordBanks = ref<WordBank[]>([]);
 const loading = ref(false);
 const error = ref("");
+const showDeleteConfirm = ref(false);
+const wordBankToDelete = ref("");
 
 const showCreateModal = ref(false);
 const showViewModal = ref(false);
 const showEditModal = ref(false);
 const selectedWordBank = ref<WordBankDetail | null>(null);
+
+const selectedWordBankId = computed(() => gameConfigStore.selectedWordBankId);
 
 // 加载题库列表
 const loadWordBanks = async () => {
@@ -232,6 +258,33 @@ const handleWordBankUpdated = () => {
 // 格式化日期
 const formatDate = (dateString: string) => {
   return new Date(dateString).toLocaleDateString("zh-CN");
+};
+
+// 删除确认
+const confirmDelete = (id: string) => {
+  if (confirm("确定要删除这个词库吗？")) {
+    deleteWordBank(id);
+  }
+};
+
+// 删除题库
+const deleteWordBank = async (id: string) => {
+  try {
+    await apiService.deleteWordBank(id);
+    gameConfigStore.deleteWordBank(id);
+    loadWordBanks();
+  } catch (err) {
+    console.error("删除词库失败:", err);
+  }
+};
+
+// 切换词库选择
+const toggleWordBankSelection = (id: string) => {
+  if (selectedWordBankId.value === id) {
+    gameConfigStore.setSelectedWordBank("");
+  } else {
+    gameConfigStore.setSelectedWordBank(id);
+  }
 };
 
 onMounted(() => {

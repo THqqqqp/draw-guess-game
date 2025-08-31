@@ -1,7 +1,8 @@
-import { createRouter, createWebHistory } from "vue-router"
-import Home from "../views/Home.vue"
-import Game from "../views/Game.vue"
-import WordBanks from "../views/WordBanks.vue"
+import { createRouter, createWebHistory } from "vue-router";
+import Home from "../views/Home.vue";
+import Game from "../views/Game.vue";
+import WordBanks from "../views/WordBanks.vue";
+import Settings from "../views/Settings.vue";
 
 const routes = [
   {
@@ -19,11 +20,16 @@ const routes = [
     name: "WordBanks",
     component: WordBanks,
   },
-]
+  {
+    path: "/settings",
+    name: "Settings",
+    component: Settings,
+  },
+];
 
 const router = createRouter({
   history: createWebHistory(),
   routes,
-})
+});
 
-export default router
+export default router;

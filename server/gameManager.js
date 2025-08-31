@@ -83,7 +83,7 @@ export class GameManager {
   }
 
   // 开始游戏
-  async startGame(roomId, wordBankManager) {
+  async startGame(roomId, wordBankManager, gameConfig = {}) {
     const room = this.rooms.get(roomId)
     if (!room) {
       return { success: false, error: "房间不存在" }
@@ -95,6 +95,14 @@ export class GameManager {
 
     if (room.gameStatus !== "waiting") {
       return { success: false, error: "游戏已经开始" }
+    }
+
+    // 设置游戏配置
+    if (gameConfig.roundTime) {
+      room.roundTime = Math.max(30, Math.min(300, gameConfig.roundTime));
+    }
+    if (gameConfig.wordBankId) {
+      room.selectedWordBankId = gameConfig.wordBankId;
     }
 
     // 开始第一轮
@@ -303,12 +311,14 @@ class GameRoom {
     this.currentDrawer = null
     this.currentWord = null
     this.timeLeft = 60
+    this.roundTime = 60 // 默认回合时长
     this.strokes = []
     this.currentRound = 0
     this.maxRounds = 5
     this.drawerIndex = 0
     this.timer = null
     this.guessedPlayers = new Set() // 已猜对的玩家
+    this.selectedWordBankId = "" // 选定的词库ID
   }
 
   addPlayer(player) {
@@ -327,7 +337,7 @@ class GameRoom {
   async startNewRound(wordBankManager) {
     this.currentRound++
     this.gameStatus = "drawing"
-    this.timeLeft = 60
+    this.timeLeft = this.roundTime
     this.strokes = []
     this.guessedPlayers.clear()
 
@@ -335,7 +345,7 @@ class GameRoom {
     this.selectNextDrawer()
 
     // 选择词汇
-    this.currentWord = wordBankManager.getRandomWord()
+    this.currentWord = wordBankManager.getRandomWord(this.selectedWordBankId)
 
     console.log(
       `房间 ${this.roomId} 第 ${this.currentRound} 轮开始，绘画者: ${this.currentDrawer}，词汇: ${this.currentWord}`,

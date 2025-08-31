@@ -194,6 +194,8 @@
 import { ref, onMounted, onUnmounted, computed } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useGameStore } from "../stores/game";
+import { useUserStore } from "../stores/user";
+import { useGameConfigStore } from "../stores/gameConfig";
 import DrawingCanvas from "../components/DrawingCanvas.vue";
 import GuessPanel from "../components/GuessPanel.vue";
 import type { DrawStroke } from "../types/game";
@@ -201,6 +203,8 @@ import type { DrawStroke } from "../types/game";
 const route = useRoute();
 const router = useRouter();
 const gameStore = useGameStore();
+const userStore = useUserStore();
+const gameConfigStore = useGameConfigStore();
 
 const roomId = ref("");
 const isPanelCollapsed = ref(false);
@@ -257,10 +261,13 @@ const initializeGame = async () => {
   roomId.value = (route.params.roomId as string) || "DEMO";
 
   try {
-    const playerName = `玩家${Math.floor(Math.random() * 1000)}`;
+    // 使用用户设置的昵称
+    const playerName = userStore.displayName;
     const connected = await gameStore.connectToRoom(roomId.value, playerName);
 
     if (connected) {
+      // 连接成功后设置用户ID
+      userStore.setPlayerId(gameStore.currentPlayer?.id || "");
       console.log("成功连接到房间:", roomId.value);
     } else {
       console.error("连接失败");

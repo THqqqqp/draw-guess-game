@@ -12,7 +12,10 @@ export interface SocketEvents {
     guess: string;
     playerId: string;
   }) => void;
-  "start-game": (data: { roomId: string }) => void;
+  "start-game": (data: {
+    roomId: string;
+    config?: { roundTime?: number; wordBankId?: string };
+  }) => void;
 
   // 服务器发送的事件
   "room-joined": (data: {
@@ -126,8 +129,11 @@ export class WebSocketService {
     this.socket?.emit("guess-word", { roomId, guess, playerId });
   }
 
-  startGame(roomId: string) {
-    this.socket?.emit("start-game", { roomId });
+  startGame(
+    roomId: string,
+    config?: { roundTime?: number; wordBankId?: string }
+  ) {
+    this.socket?.emit("start-game", { roomId, config });
   }
 
   // 事件监听方法
@@ -191,12 +197,16 @@ export class WebSocketService {
     this.socket?.on("round-ended", callback);
   }
 
+  onGameFinished(callback: (data: { scores: Record<string, number> }) => void) {
+    this.socket?.on("game-finished", callback);
+  }
+
   onError(callback: (data: { message: string }) => void) {
     this.socket?.on("error", callback);
   }
 
   // 移除事件监听
-  off(event: string, callback?: Function) {
+  off(event: string, callback?: (...args: any[]) => void) {
     this.socket?.off(event, callback);
   }
 

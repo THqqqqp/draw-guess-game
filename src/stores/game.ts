@@ -2,6 +2,8 @@ import { defineStore } from "pinia";
 import { ref, computed } from "vue";
 import type { GameState, DrawStroke, ChatMessage } from "../types/game";
 import { websocketService } from "../services/websocket";
+import { useUserStore } from "./user";
+import { useGameConfigStore } from "./gameConfig";
 
 export const useGameStore = defineStore("game", () => {
   // 状态
@@ -279,7 +281,14 @@ export const useGameStore = defineStore("game", () => {
 
   const startGame = () => {
     if (gameState.value.roomId) {
-      websocketService.startGame(gameState.value.roomId);
+      // 获取游戏配置
+      const userStore = useUserStore();
+      const gameConfigStore = useGameConfigStore();
+
+      websocketService.startGame(gameState.value.roomId, {
+        roundTime: gameConfigStore.roundTime,
+        wordBankId: gameConfigStore.selectedWordBankId,
+      });
     }
   };
 

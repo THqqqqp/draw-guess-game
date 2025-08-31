@@ -192,11 +192,11 @@ io.on("connection", (socket) => {
 
   // 开始游戏
   socket.on("start-game", async (data) => {
-    const { roomId } = data
-    console.log(`开始游戏: 房间 ${roomId}`)
+    const { roomId, config } = data
+    console.log(`开始游戏: 房间 ${roomId}`, config)
 
     try {
-      const result = await gameManager.startGame(roomId, wordBankManager)
+      const result = await gameManager.startGame(roomId, wordBankManager, config)
 
       if (result.success) {
         // 广播游戏开始
