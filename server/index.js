@@ -1,0 +1,342 @@
+import express from "express"
+import { createServer } from "http"
+import { Server } from "socket.io"
+import cors from "cors"
+import { GameManager } from "./gameManager.js"
+import { WordBankManager } from "./wordBankManager.js"
+
+const app = express()
+const server = createServer(app)
+const io = new Server(server, {
+  cors: {
+    origin: ["http://localhost:3000", "http://127.0.0.1:3000"],
+    methods: ["GET", "POST"],
+    credentials: true,
+  },
+  transports: ["websocket", "polling"],
+})
+
+// 中间件
+app.use(
+  cors({
+    origin: ["http://localhost:3000", "http://127.0.0.1:3000"],
+    credentials: true,
+  }),
+)
+app.use(express.json())
+
+// 游戏管理器和题库管理器
+const gameManager = new GameManager()
+const wordBankManager = new WordBankManager()
+
+// 基础路由
+app.get("/", (req, res) => {
+  res.json({
+    message: "你画我猜游戏服务器运行中",
+    version: "1.0.0",
+    activeRooms: gameManager.getActiveRoomsCount(),
+    totalPlayers: gameManager.getTotalPlayersCount(),
+  })
+})
+
+// 获取题库列表
+app.get("/api/wordbanks", (req, res) => {
+  res.json(wordBankManager.getAllWordBanks())
+})
+
+// 获取特定题库
+app.get("/api/wordbanks/:id", (req, res) => {
+  const wordBank = wordBankManager.getWordBank(req.params.id)
+  if (wordBank) {
+    res.json(wordBank)
+  } else {
+    res.status(404).json({ error: "题库不存在" })
+  }
+})
+
+// 创建自定义题库
+app.post("/api/wordbanks", (req, res) => {
+  try {
+    const { name, words } = req.body
+    if (!name || !Array.isArray(words) || words.length === 0) {
+      return res.status(400).json({ error: "题库名称和词汇列表不能为空" })
+    }
+
+    const wordBank = wordBankManager.createWordBank(name, words)
+    res.status(201).json(wordBank)
+  } catch (error) {
+    res.status(500).json({ error: "创建题库失败: " + error.message })
+  }
+})
+
+// Socket.IO 连接处理
+io.on("connection", (socket) => {
+  console.log(`玩家连接: ${socket.id}`)
+
+  // 加入房间
+  socket.on("join-room", async (data) => {
+    try {
+      const { roomId, playerName } = data
+      console.log(`玩家 ${playerName} (${socket.id}) 尝试加入房间 ${roomId}`)
+
+      const result = await gameManager.joinRoom(roomId, socket.id, playerName, socket)
+
+      if (result.success) {
+        socket.join(roomId)
+        socket.emit("room-joined", {
+          success: true,
+          playerId: socket.id,
+          gameState: result.gameState,
+        })
+
+        // 通知房间内其他玩家
+        socket.to(roomId).emit("player-joined", {
+          player: result.player,
+          players: result.gameState.players,
+        })
+
+        console.log(`玩家 ${playerName} 成功加入房间 ${roomId}`)
+      } else {
+        socket.emit("room-joined", { success: false, error: result.error })
+      }
+    } catch (error) {
+      console.error("加入房间错误:", error)
+      socket.emit("error", { message: "加入房间失败" })
+    }
+  })
+
+  // 离开房间
+  socket.on("leave-room", (data) => {
+    const { roomId } = data
+    handlePlayerLeave(socket, roomId)
+  })
+
+  // 绘画数据同步
+  socket.on("draw-stroke", (data) => {
+    const { roomId, stroke } = data
+    console.log(`收到绘画数据: 房间 ${roomId}, 笔画 ${stroke.id}`)
+
+    // 验证玩家是否是当前绘画者
+    if (gameManager.isCurrentDrawer(roomId, socket.id)) {
+      // 广播给房间内其他玩家
+      socket.to(roomId).emit("stroke-received", { stroke })
+
+      // 保存笔画到游戏状态
+      gameManager.addStroke(roomId, stroke)
+    }
+  })
+
+  // 清除画布
+  socket.on("clear-canvas", (data) => {
+    const { roomId } = data
+    console.log(`清除画布: 房间 ${roomId}`)
+
+    // 验证玩家是否是当前绘画者
+    if (gameManager.isCurrentDrawer(roomId, socket.id)) {
+      // 广播给房间内所有玩家
+      io.to(roomId).emit("canvas-cleared")
+
+      // 清除游戏状态中的笔画
+      gameManager.clearStrokes(roomId)
+    }
+  })
+
+  // 撤回最后一笔
+  socket.on("undoStroke", (data) => {
+    const { roomId } = data
+    console.log(`撤回最后一笔: 房间 ${roomId}`)
+
+    // 验证玩家是否是当前绘画者
+    if (gameManager.isCurrentDrawer(roomId, socket.id)) {
+      // 广播给房间内其他玩家
+      socket.to(roomId).emit("stroke-undone")
+
+      // 从游戏状态中移除最后一笔
+      gameManager.removeLastStroke(roomId)
+    }
+  })
+
+  // 猜词
+  socket.on("guess-word", async (data) => {
+    const { roomId, guess, playerId } = data
+    console.log(`收到猜测: 房间 ${roomId}, 玩家 ${playerId}, 猜测 "${guess}"`)
+
+    try {
+      const result = await gameManager.processGuess(roomId, playerId, guess)
+
+      // 广播猜测结果给房间内所有玩家
+      io.to(roomId).emit("guess-received", {
+        playerId: result.playerId,
+        playerName: result.playerName,
+        guess: result.guess,
+        isCorrect: result.isCorrect,
+      })
+
+      // 如果猜对了，更新游戏状态
+      if (result.isCorrect) {
+        const gameState = gameManager.getGameState(roomId)
+        io.to(roomId).emit("game-state-updated", { gameState })
+
+        // 检查是否需要开始下一轮
+        if (result.roundEnded) {
+          setTimeout(() => {
+            startNextRound(roomId)
+          }, 3000) // 3秒后开始下一轮
+        }
+      }
+    } catch (error) {
+      console.error("处理猜测错误:", error)
+      socket.emit("error", { message: "处理猜测失败" })
+    }
+  })
+
+  // 开始游戏
+  socket.on("start-game", async (data) => {
+    const { roomId } = data
+    console.log(`开始游戏: 房间 ${roomId}`)
+
+    try {
+      const result = await gameManager.startGame(roomId, wordBankManager)
+
+      if (result.success) {
+        // 广播游戏开始
+        io.to(roomId).emit("game-started", { gameState: result.gameState })
+
+        // 开始倒计时
+        startRoundTimer(roomId)
+      } else {
+        socket.emit("error", { message: result.error })
+      }
+    } catch (error) {
+      console.error("开始游戏错误:", error)
+      socket.emit("error", { message: "开始游戏失败" })
+    }
+  })
+
+  // 重新开始游戏
+  socket.on("restart-game", (data) => {
+    const { roomId } = data
+    console.log(`重新开始游戏: 房间 ${roomId}`)
+
+    try {
+      const result = gameManager.restartGame(roomId)
+      if (result.success) {
+        io.to(roomId).emit("game-restarted", { gameState: result.gameState })
+      }
+    } catch (error) {
+      console.error("重新开始游戏错误:", error)
+      socket.emit("error", { message: "重新开始游戏失败" })
+    }
+  })
+
+  // 断开连接处理
+  socket.on("disconnect", () => {
+    console.log(`玩家断开连接: ${socket.id}`)
+    handlePlayerDisconnect(socket)
+  })
+})
+
+// 处理玩家离开房间
+function handlePlayerLeave(socket, roomId) {
+  if (roomId) {
+    const result = gameManager.leaveRoom(roomId, socket.id)
+    if (result.success) {
+      socket.leave(roomId)
+
+      // 通知房间内其他玩家
+      socket.to(roomId).emit("player-left", {
+        playerId: socket.id,
+        players: result.players,
+      })
+
+      console.log(`玩家 ${socket.id} 离开房间 ${roomId}`)
+    }
+  }
+}
+
+// 处理玩家断开连接
+function handlePlayerDisconnect(socket) {
+  const roomId = gameManager.getPlayerRoom(socket.id)
+  if (roomId) {
+    handlePlayerLeave(socket, roomId)
+  }
+}
+
+// 开始下一轮
+async function startNextRound(roomId) {
+  try {
+    const result = await gameManager.startNextRound(roomId, wordBankManager)
+
+    if (result.success) {
+      io.to(roomId).emit("game-state-updated", { gameState: result.gameState })
+      startRoundTimer(roomId)
+    } else {
+      // 游戏结束
+      io.to(roomId).emit("game-finished", { finalScores: result.finalScores })
+    }
+  } catch (error) {
+    console.error("开始下一轮错误:", error)
+  }
+}
+
+// 回合计时器
+function startRoundTimer(roomId) {
+  const gameState = gameManager.getGameState(roomId)
+  if (!gameState) return
+
+  let timeLeft = 60 // 60秒每轮
+
+  const timer = setInterval(() => {
+    timeLeft--
+
+    // 更新游戏状态中的时间
+    gameManager.updateTimeLeft(roomId, timeLeft)
+
+    // 广播时间更新
+    io.to(roomId).emit("game-state-updated", {
+      gameState: { timeLeft },
+    })
+
+    if (timeLeft === 30) {
+      io.to(roomId).emit("time-warning", { message: "还剩30秒！", timeLeft })
+    } else if (timeLeft === 10) {
+      io.to(roomId).emit("time-warning", { message: "最后10秒！", timeLeft })
+    }
+
+    if (timeLeft <= 0) {
+      clearInterval(timer)
+
+      // 时间到，结束当前轮
+      io.to(roomId).emit("round-ended", {
+        correctWord: gameState.currentWord,
+        scores: gameManager.getScores(roomId),
+      })
+
+      // 3秒后开始下一轮
+      setTimeout(() => {
+        startNextRound(roomId)
+      }, 3000)
+    }
+  }, 1000)
+
+  // 保存计时器引用以便清理
+  gameManager.setRoomTimer(roomId, timer)
+}
+
+const PORT = process.env.PORT || 3001
+
+server.listen(PORT, () => {
+  console.log(`🎮 你画我猜游戏服务器启动成功!`)
+  console.log(`🌐 服务器地址: http://localhost:${PORT}`)
+  console.log(`🔌 WebSocket 端口: ${PORT}`)
+  console.log(`📚 默认题库已加载: ${wordBankManager.getAllWordBanks().length} 个`)
+})
+
+// 优雅关闭
+process.on("SIGTERM", () => {
+  console.log("收到 SIGTERM 信号，正在关闭服务器...")
+  server.close(() => {
+    console.log("服务器已关闭")
+    process.exit(0)
+  })
+})
