@@ -1,6 +1,6 @@
 <template>
   <div class="min-h-screen bg-gray-100">
-    连接状态覆盖层
+    <!-- 连接状态覆盖层 -->
     <div
       v-if="!connectionStatus && !connectionError"
       class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50"
@@ -14,7 +14,7 @@
       </div>
     </div>
 
-    连接错误覆盖层
+    <!-- 连接错误覆盖层 -->
     <div
       v-if="connectionError"
       class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50"
@@ -55,29 +55,33 @@
       </div>
     </div>
 
-    <div class="game-layout min-h-screen" :class="layoutClass">
+    <div class="game-layout min-h-screen flex flex-col" :class="layoutClass">
       <!-- 头部信息栏 -->
       <header class="game-header bg-white shadow-sm">
-        <div class="flex justify-between items-center p-4">
-          <div class="flex items-center gap-4">
-            <h2 class="text-xl font-bold text-gray-800">房间: {{ roomId }}</h2>
-            <div class="flex items-center gap-2 text-sm text-gray-600">
+        <div class="flex flex-col md:flex-row md:items-center gap-2 p-2 md:p-4">
+          <div class="flex flex-wrap items-center gap-2 md:gap-4">
+            <h2 class="text-base md:text-xl font-bold text-gray-800">
+              房间: {{ roomId }}
+            </h2>
+            <div
+              class="flex items-center gap-1 md:gap-2 text-xs md:text-sm text-gray-600"
+            >
               <div
-                class="w-2 h-2 rounded-full"
+                class="w-1.5 h-1.5 md:w-2 md:h-2 rounded-full"
                 :class="connectionStatus ? 'bg-green-500' : 'bg-red-500'"
               ></div>
               <span>{{ connectionStatus ? "已连接" : "连接中..." }}</span>
             </div>
-            游戏状态指示器
+            <!-- 游戏状态指示器 -->
             <div
               v-if="gameState.gameStatus !== 'waiting'"
-              class="flex items-center gap-2 text-sm"
+              class="flex items-center gap-1 md:gap-2 text-xs md:text-sm"
             >
               <span class="text-gray-600"
                 >第 {{ gameState.round || 1 }} /
                 {{ gameState.maxRounds || 5 }} 轮</span
               >
-              <div class="w-16 bg-gray-200 rounded-full h-1">
+              <div class="w-12 md:w-16 bg-gray-200 rounded-full h-1">
                 <div
                   class="bg-blue-500 h-1 rounded-full transition-all duration-300"
                   :style="{ width: `${gameProgress}%` }"
@@ -87,25 +91,24 @@
           </div>
           <button
             @click="leaveGame"
-            class="px-4 py-2 bg-gray-500 text-white rounded-lg hover:bg-gray-600 transition-colors"
+            class="px-3 py-1.5 md:px-4 md:py-2 bg-gray-500 text-white text-sm rounded-lg hover:bg-gray-600 transition-colors"
           >
             退出房间
           </button>
         </div>
       </header>
 
-      主游戏区域
-      <main class="game-main">
-        画板区域
-        <div class="canvas-area">
+      <!-- 主游戏区域 -->
+      <main class="game-main flex-1 flex flex-col md:flex-row md:p-4 gap-4">
+        <!-- 画板区域 -->
+        <div class="canvas-area relative flex-1">
           <DrawingCanvas
             :is-drawer="isCurrentDrawer"
             :disabled="gameState.gameStatus !== 'drawing'"
+            :show-tools="isCurrentDrawer && gameState.gameStatus === 'drawing'"
             @stroke-added="handleStrokeAdded"
             @canvas-cleared="handleCanvasCleared"
           />
-
-          画板上的状态提示
           <div
             v-if="gameState.gameStatus === 'waiting'"
             class="absolute inset-0 flex items-center justify-center bg-white bg-opacity-90"
@@ -160,21 +163,28 @@
           </div>
         </div>
 
-        猜词面板
-        <GuessPanel
-          :is-drawer="isCurrentDrawer"
-          :current-word="gameState.currentWord"
-          :time-left="gameState.timeLeft"
-          :game-status="gameState.gameStatus"
-          :players="gameState.players"
-          :messages="gameState.messages || []"
-          :current-round="gameState.round"
-          :max-rounds="gameState.maxRounds"
-          :game-progress="gameProgress"
-          :can-start-game="canStartGame"
-          @guess="handleGuess"
-          @start-game="handleStartGame"
-        />
+        <!-- 猜词面板 -->
+        <div class="guess-panel-wrapper md:w-80 lg:w-96">
+          <div class="md:sticky md:top-4">
+            <GuessPanel
+              :is-drawer="isCurrentDrawer"
+              :current-word="gameState.currentWord"
+              :time-left="gameState.timeLeft"
+              :game-status="gameState.gameStatus"
+              :players="gameState.players"
+              :messages="gameState.messages || []"
+              :current-round="gameState.round"
+              :max-rounds="gameState.maxRounds"
+              :game-progress="gameProgress"
+              :can-start-game="canStartGame"
+              :is-mobile="isMobile"
+              :is-collapsed="isPanelCollapsed"
+              @toggle-collapse="togglePanelCollapse"
+              @guess="handleGuess"
+              @start-game="handleStartGame"
+            />
+          </div>
+        </div>
       </main>
     </div>
   </div>
@@ -193,11 +203,17 @@ const router = useRouter();
 const gameStore = useGameStore();
 
 const roomId = ref("");
+const isPanelCollapsed = ref(false);
 
 // 计算属性
 const gameState = computed(() => gameStore.gameState);
 const isCurrentDrawer = computed(() => gameStore.isCurrentDrawer);
 const isMobile = computed(() => window.innerWidth < 768);
+
+// 切换面板折叠状态
+const togglePanelCollapse = () => {
+  isPanelCollapsed.value = !isPanelCollapsed.value;
+};
 const connectionStatus = computed(() => gameStore.isConnected);
 const connectionError = computed(() => gameStore.connectionError);
 const isReconnecting = computed(() => gameStore.isReconnecting);

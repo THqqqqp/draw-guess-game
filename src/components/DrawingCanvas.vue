@@ -1,6 +1,12 @@
 <template>
-  <div class="drawing-canvas-container relative" :class="containerClass">
-    <div class="canvas-wrapper w-full h-full" ref="canvasWrapper">
+  <div
+    class="drawing-canvas-container relative max-h-[80vh] md:max-h-none"
+    :class="containerClass"
+  >
+    <div
+      class="canvas-wrapper relative w-full aspect-[4/3]"
+      ref="canvasWrapper"
+    >
       <canvas
         ref="canvas"
         :width="canvasWidth"
@@ -12,7 +18,9 @@
         @touchstart="handleTouchStart"
         @touchmove="handleTouchMove"
         @touchend="stopDrawing"
-        class="w-full h-full border border-gray-300 rounded-lg bg-white cursor-crosshair touch-none"
+        style="transform-origin: top left"
+        :style="{ transform: `scale(${scale})` }"
+        class="absolute top-0 left-0 border border-gray-300 rounded-lg bg-white cursor-crosshair touch-none"
       />
 
       <!-- 绘画工具栏 -->
@@ -97,6 +105,18 @@ const emit = defineEmits<{
   strokeAdded: [stroke: DrawStroke];
   canvasCleared: [];
 }>();
+
+// 基础画布尺寸
+const BASE_WIDTH = 800;
+const BASE_HEIGHT = 600;
+
+// 计算缩放比例
+const scale = ref(1);
+const updateScale = () => {
+  if (!canvasWrapper.value) return;
+  const containerWidth = canvasWrapper.value.clientWidth;
+  scale.value = containerWidth / BASE_WIDTH;
+};
 
 const gameStore = useGameStore();
 
