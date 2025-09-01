@@ -7,9 +7,15 @@ import { WordBankManager } from "./wordBankManager.js"
 
 const app = express()
 const server = createServer(app)
+
+const allowlist = [
+  "http://draw-guess.bdow.com.cn",
+  "https://draw-guess.bdow.com.cn",
+];
+
 const io = new Server(server, {
   cors: {
-    origin: ["http://localhost:3000", "http://127.0.0.1:3000"],
+    origin: allowlist,
     methods: ["GET", "POST"],
     credentials: true,
   },
@@ -19,11 +25,18 @@ const io = new Server(server, {
 // 中间件
 app.use(
   cors({
-    origin: ["http://localhost:3000", "http://127.0.0.1:3000"],
+    origin(origin, cb) {
+      // 允许无 Origin 的情况（如 curl/健康检查）
+      if (!origin) return cb(null, true);
+      cb(null, allowlist.includes(origin));
+    },
     credentials: true,
-  }),
-)
+  })
+);
 app.use(express.json())
+
+// 信任反向代理的 X-Forwarded-For / Proto
+app.set("trust proxy", 1);
 
 // 游戏管理器和题库管理器
 const gameManager = new GameManager()
@@ -70,6 +83,11 @@ app.get("/", (req, res) => {
     totalPlayers: gameManager.getTotalPlayersCount(),
   })
 })
+
+// 健康监测
+app.get("/api/health", (req, res) => {
+  res.json({ ok: true, version: "1.0.0" });
+});
 
 // 获取题库列表
 app.get("/api/wordbanks", (req, res) => {
@@ -370,9 +388,9 @@ function startRoundTimer(roomId) {
 
 const PORT = process.env.PORT || 3001
 
-server.listen(PORT, () => {
+server.listen(PORT, "127.0.0.1", () => {
   console.log(`🎮 你画我猜游戏服务器启动成功!`)
-  console.log(`🌐 服务器地址: http://localhost:${PORT}`)
+  console.log(`🌐 服务器地址: http://127.0.0.1:${PORT}`)
   console.log(`🔌 WebSocket 端口: ${PORT}`)
   console.log(`📚 默认题库已加载: ${wordBankManager.getAllWordBanks().length} 个`)
 })

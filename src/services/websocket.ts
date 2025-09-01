@@ -49,39 +49,32 @@ export class WebSocketService {
   private maxReconnectAttempts = 5;
   private reconnectDelay = 1000;
 
-  constructor(private serverUrl = "http://localhost:3001") {}
+  // constructor(private serverUrl = "http://draw-guess.bdow.com.cn:3001") {}
+  constructor() {}
 
   connect(): Promise<Socket> {
     return new Promise((resolve, reject) => {
-      if (this.socket?.connected) {
-        resolve(this.socket);
-        return;
-      }
+      if (this.socket?.connected) return resolve(this.socket);
 
-      this.socket = io(this.serverUrl, {
+      this.socket = io("/", {
+        // ✅ 同域
+        path: "/socket.io",
         transports: ["websocket", "polling"],
         timeout: 5000,
         forceNew: true,
+        withCredentials: true,
       });
 
       this.socket.on("connect", () => {
-        console.log("WebSocket连接成功:", this.socket?.id);
         this.reconnectAttempts = 0;
         resolve(this.socket!);
       });
-
-      this.socket.on("connect_error", (error) => {
-        console.error("WebSocket连接失败:", error);
+      this.socket.on("connect_error", (err) => {
         this.handleReconnect();
-        reject(error);
+        reject(err);
       });
-
       this.socket.on("disconnect", (reason) => {
-        console.log("WebSocket连接断开:", reason);
-        if (reason === "io server disconnect") {
-          // 服务器主动断开，尝试重连
-          this.handleReconnect();
-        }
+        if (reason === "io server disconnect") this.handleReconnect();
       });
     });
   }
